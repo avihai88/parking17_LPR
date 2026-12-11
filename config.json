@@ -1,0 +1,32 @@
+{
+  "camera": {
+    "scheme": "http",
+    "host": "",
+    "port": null,
+    "channel": 1,
+    "username": "",
+    "list_path": "/ISAPI/Traffic/channels/{channel}/licensePlateAuditData",
+    "import_method": "PUT",
+    "timeout": 20
+  },
+  "columns": {
+    "no": "No.",
+    "plate": "Plate No.",
+    "group": "Group(0 block list, 1 allow list)",
+    "expiry": "Expiry Date (Format: YYYY-MM-DD, e.g., 2017-12-07)",
+    "name": "שם דייר",
+    "phone": "טלפון",
+    "apartment": "מספר דירה",
+    "status": "בעלים/שוכר"
+  },
+  "_help_new_row_defaults": "Values given to every new car: 1 = allow list, and a far-off expiry date so it never needs extending.",
+  "new_row_defaults": {
+    "group": "1",
+    "expiry": "2050-12-31"
+  },
+  "status_values": {
+    "owner": "בעלים",
+    "tenant": "שוכר",
+    "worker": "פועל"
+  }
+}
