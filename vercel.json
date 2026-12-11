@@ -1,4 +1,4 @@
 {
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
+  "rewrites": [{ "source": "/:tab*", "destination": "/api/index?tab=:tab*" }],
   "functions": { "api/index.py": { "maxDuration": 60 } }
 }

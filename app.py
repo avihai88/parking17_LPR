@@ -131,7 +131,11 @@ class Handler(BaseHTTPRequestHandler):
         return origin is None or origin in (f"https://{host}", f"http://{host}")
 
     def _tab(self):
-        path = self.path.split("?", 1)[0]
+        # On Vercel every address is sent to /api/index, with the original one in ?tab= (see vercel.json).
+        path, _, query = self.path.partition("?")
+        tab = parse_qs(query).get("tab", [""])[0]
+        if tab:
+            return tab.strip("/")
         if path.startswith("/api/index"):
             path = path[len("/api/index"):]
         return path.strip("/")
