@@ -11,6 +11,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
+import requests
+
 import lpr
 
 PAGE = """<!doctype html>
@@ -38,16 +40,33 @@ PAGE = """<!doctype html>
  .note{{font-size:13px;color:#555;margin-top:14px}}
  label.test{{font-weight:400;font-size:14px;color:#555;margin-top:12px}}
  a.dl{{display:inline-block;margin-top:10px;color:#1d4ed8}}
- fieldset.login{{border:1px solid #e1e3e7;border-radius:8px;margin-top:20px;padding:8px 12px 12px;display:flex;gap:8px}}
+ fieldset.login{{border:1px solid #e1e3e7;border-radius:8px;margin-top:20px;padding:8px 12px 12px;display:grid;grid-template-columns:1fr 1fr;gap:8px}}
  fieldset.login legend{{font-size:13px;color:#555;padding:0 4px}}
- fieldset.login input{{flex:1;min-width:0;font-size:15px;padding:8px 10px;border:1px solid #c9ccd1;border-radius:8px}}
+ fieldset.login input{{width:100%;box-sizing:border-box;min-width:0;font-size:15px;padding:8px 10px;border:1px solid #c9ccd1;border-radius:8px}}
 </style></head><body><main>
 <h1>ניהול רכבים - מצלמת חניה</h1>
 <nav class="tabs">{tabs}</nav>
 {message}
 <section>{body}</section>
-<p class="note">הסיסמה לא נשמרת באתר. לפני כל שינוי נשמר עותק של הרשימה הקודמת להורדה.</p>
-</main></body></html>"""
+<p class="note">כתובת ה-IP והפורט נשמרים רק במכשיר הזה. הסיסמה לא נשמרת באתר.
+ <a href="#" id="forget">מחיקת הכתובת מהמכשיר</a><br>אחרי כל שינוי אפשר להוריד עותק של הרשימה הקודמת.</p>
+</main>
+<script>
+// The camera address is remembered in this browser only.
+(function () {{
+  var fields = ["cam_host", "cam_port"].map(function (n) {{ return document.querySelector("[name=" + n + "]"); }});
+  var key = function (el) {{ return "lpr_" + el.name; }};
+  try {{ fields.forEach(function (el) {{ el.value = localStorage.getItem(key(el)) || ""; }}); }} catch (e) {{}}
+  fields[0].form.addEventListener("submit", function () {{
+    try {{ fields.forEach(function (el) {{ localStorage.setItem(key(el), el.value.trim()); }}); }} catch (e) {{}}
+  }});
+  document.getElementById("forget").addEventListener("click", function (ev) {{
+    ev.preventDefault();
+    try {{ fields.forEach(function (el) {{ localStorage.removeItem(key(el)); }}); }} catch (e) {{}}
+    fields.forEach(function (el) {{ el.value = ""; }});
+  }});
+}})();
+</script></body></html>"""
 
 TABS = [("add", "הוספה"), ("replace", "החלפה"), ("remove", "הסרה"), ("search", "חיפוש")]
 
@@ -80,6 +99,10 @@ FORMS = {
 
 
 LOGIN = """<fieldset class="login"><legend>כניסה למצלמה</legend>
+ <input name="cam_host" type="text" placeholder="כתובת IP" aria-label="כתובת IP" dir="ltr" inputmode="decimal"
+  autocomplete="off" pattern="[0-9]{{1,3}}([.][0-9]{{1,3}}){{3}}" title="מספרים ונקודות בלבד, בלי http ובלי פורט" required>
+ <input name="cam_port" type="text" placeholder="פורט" aria-label="פורט" dir="ltr" inputmode="numeric"
+  autocomplete="off" pattern="[0-9]{{1,5}}" title="מספר הפורט" required>
  <input name="cam_user" type="text" placeholder="שם משתמש" value="{user}" autocomplete="username" required>
  <input name="cam_pass" type="password" placeholder="סיסמה" autocomplete="current-password" required></fieldset>
  {test}<button"""
@@ -155,7 +178,8 @@ class Handler(BaseHTTPRequestHandler):
         if tab not in FORMS:
             return self._send(b"Not found", 404)
         try:
-            cfg = lpr.with_login(lpr.load_config(), f.get("cam_user", ""), f.get("cam_pass", ""))
+            cfg = lpr.with_login(lpr.load_config(), f.get("cam_host", ""), f.get("cam_port", ""),
+                                 f.get("cam_user", ""), f.get("cam_pass", ""))
             cfg["dry_run"] = f.get("test") == "1"
             if tab == "add":
                 res = lpr.add_vehicle(f.get("plate", ""), f.get("apartment", ""), f.get("status", ""),
@@ -178,9 +202,13 @@ class Handler(BaseHTTPRequestHandler):
             if e.before:
                 restore = "<br>" + download(e.before, "plates-before.xls", "הורדת הרשימה הקודמת (גיבוי)")
             msg = f'<div class="msg err">{html.escape(str(e))}{restore}</div>'
-        except Exception as e:  # network errors etc.
+        except requests.RequestException as e:
+            print("camera connection failed:", type(e).__name__)  # no address in the logs
+            msg = ('<div class="msg err">החיבור למצלמה נכשל או נקטע. יש לבדוק את כתובת ה-IP והפורט, ושהמצלמה מחוברת. '
+                   'אם זה קרה בזמן שינוי, כדאי לחפש את הרכב כדי לראות אם השינוי נשמר.</div>')
+        except Exception as e:
             traceback.print_exc()
-            msg = f'<div class="msg err">שגיאה בחיבור למצלמה: {html.escape(type(e).__name__ + ": " + str(e))}</div>'
+            msg = f'<div class="msg err">שגיאה: {html.escape(type(e).__name__)}</div>'
         self._send(render(tab, msg, f.get("cam_user", "")))
 
 

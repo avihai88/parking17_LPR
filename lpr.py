@@ -5,6 +5,7 @@ then export again to check the change is really there.
 """
 import datetime as dt
 import io
+import ipaddress
 import json
 import os
 import re
@@ -26,27 +27,37 @@ def load_config():
     if not os.path.exists(CONFIG_PATH):
         raise LprError("config.json is missing.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
-        cfg = json.load(f)
-    # The camera's address is kept out of the (public) code: set CAMERA_HOST and
-    # CAMERA_PORT in Vercel -> Project -> Settings -> Environment Variables.
-    cam = cfg["camera"]
-    cam["host"] = os.environ.get("CAMERA_HOST", cam.get("host", ""))
-    cam["port"] = int(os.environ.get("CAMERA_PORT", cam.get("port") or 80))
-    if not cam["host"]:
-        raise LprError("כתובת המצלמה לא הוגדרה (CAMERA_HOST).")
-    return cfg
+        return json.load(f)
 
 
-def with_login(cfg, username="", password=""):
-    """Use the username/password typed in the form; config.json values are only a fallback."""
-    cam = dict(cfg["camera"])
-    if username:
-        cam["username"] = username
-    if password:
-        cam["password"] = password
-    if not cam.get("username") or not cam.get("password"):
+def clean_address(host, port):
+    """Check the camera address typed in the form.
+
+    The site is public and connects to whatever address it is given, so only plain
+    public IPv4 addresses are accepted: no names, and nothing inside the host's network.
+    """
+    host, port = (host or "").strip(), (port or "").strip()
+    if not host or not port:
+        raise LprError("יש להזין כתובת IP ופורט של המצלמה.")
+    try:
+        ip = ipaddress.IPv4Address(host)
+    except ValueError:
+        raise LprError("כתובת ה-IP לא תקינה. יש להזין מספרים ונקודות בלבד, בלי http ובלי פורט.") from None
+    local_test = os.environ.get("LPR_ALLOW_LOCAL") == "1"  # only for trying it on your own computer
+    if (not ip.is_global or ip.is_multicast) and not local_test:
+        raise LprError("יש להזין את כתובת ה-IP החיצונית של המצלמה, לא כתובת פנימית.")
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        raise LprError("הפורט לא תקין.")
+    return str(ip), int(port)
+
+
+def with_login(cfg, host, port, username, password):
+    """Add the camera address and login typed in the form. None of it is stored."""
+    host, port = clean_address(host, port)
+    if not username or not password:
         raise LprError("יש להזין שם משתמש וסיסמה של המצלמה.")
-    return {**cfg, "camera": cam}
+    return {**cfg, "camera": {**cfg["camera"], "host": host, "port": port,
+                              "username": username, "password": password}}
 
 
 # ---------------------------------------------------------------- camera
@@ -63,11 +74,12 @@ class Camera:
     def _check(self, r, what):
         if r.status_code == 401:
             raise LprError(f"{what}: the camera rejected the username/password (401).")
-        if r.status_code >= 400:
-            raise LprError(f"{what}: camera answered HTTP {r.status_code}: {r.text[:300]}")
+        if r.status_code >= 300:
+            raise LprError(f"{what}: camera answered HTTP {r.status_code}.")
 
     def export_list(self):
-        r = requests.get(self.base + self.path, auth=self.auth, timeout=self.timeout)
+        r = requests.get(self.base + self.path, auth=self.auth, timeout=self.timeout,
+                         allow_redirects=False)
         self._check(r, "Export")
         if not r.content:
             raise LprError("Export: the camera returned an empty file.")
@@ -76,7 +88,7 @@ class Camera:
     def import_list(self, data):
         r = requests.request(self.import_method, self.base + self.path, data=data,
                              headers={"Content-Type": "application/vnd.ms-excel"},
-                             auth=self.auth, timeout=self.timeout)
+                             auth=self.auth, timeout=self.timeout, allow_redirects=False)
         self._check(r, "Import")
         m = re.search(r"<statusCode>(\d+)</statusCode>", r.text)  # ISAPI: 1 = OK
         if m and m.group(1) != "1":
@@ -99,7 +111,7 @@ class PlateList:
     def __init__(self, data, cfg):
         import xlrd
         if data[:4] != b"\xd0\xcf\x11\xe0":
-            raise LprError("The exported file is not an .xls file. First bytes: %r" % data[:40])
+            raise LprError("The address answered, but not with a plate list. Check the IP and port.")
         ws = xlrd.open_workbook(file_contents=data).sheet_by_index(0)
         self.sheet_name = ws.name
         self.headers = [_text(ws.cell_value(0, c)) for c in range(ws.ncols)]

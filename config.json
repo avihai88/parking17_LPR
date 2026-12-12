@@ -1,10 +1,7 @@
 {
   "camera": {
     "scheme": "http",
-    "host": "",
-    "port": null,
     "channel": 1,
-    "username": "",
     "list_path": "/ISAPI/Traffic/channels/{channel}/licensePlateAuditData",
     "import_method": "PUT",
     "timeout": 20
